@@ -191,6 +191,31 @@ static void a_mode_begins_without_a_bank() {
   CHECK(within(2000, [] { return tuned_to() == 5800e6; }));
 }
 
+// A scan ends, and with nothing found and nothing watched before the radio is idle. One asked to repeat goes round again,
+// for as long as it is left to.
+static void a_scan_ends_or_repeats() {
+  const auto mode = [](Radio &r, const char *is) { return r.status_json().find("\"mode\":\"" + std::string(is) + "\"") != std::string::npos; };
+  const auto passes = [] { return logged("radio: scan, "); };
+  // banks as fast as the radio takes them, until it is so or 20 s are over
+  const auto stream_until = [](auto &&condition) {
+    for (const int64_t end = now_ms() + 20000; !condition(); std::this_thread::sleep_for(std::chrono::microseconds(100))) {
+      if (now_ms() > end) return false;
+      bank();
+    }
+    return true;
+  };
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  int before = passes();
+  r.scan();
+  CHECK(stream_until([&] { return mode(r, "idle"); }) && passes() == before + 1);
+  before = passes();
+  r.scan(0, Kind::Analog, /*repeat=*/true);
+  CHECK(stream_until([&] { return passes() == before + 3; }) && mode(r, "scan"));
+  r.watch(5800e6);
+  CHECK(stream_until([&] { return mode(r, "watch") && tuned_to() == 5800e6; }));
+}
+
 // ------------------------------------------------------------------------- the stream test
 // A thread of the app's that is kept waiting is no wait for the USB, which brought its banks meanwhile.
 static void a_wait_in_the_app_is_not_the_links() {
@@ -436,6 +461,7 @@ static void a_usb2_link_too_slow_is_told() {
 static const TestCase kCases[] = {
     KP_CASE(a_usb2_link_too_slow_is_told),
     KP_CASE(a_mode_begins_without_a_bank),
+    KP_CASE(a_scan_ends_or_repeats),
     KP_CASE(a_wait_in_the_app_is_not_the_links),
     KP_CASE(a_wait_on_the_link_is_told),
     KP_CASE(a_test_counts_its_own_faults),

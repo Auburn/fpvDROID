@@ -1,7 +1,6 @@
 package com.fpvdroid.app
 
 import android.os.SystemClock
-import android.graphics.Bitmap
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -12,9 +11,10 @@ import kotlin.math.roundToInt
 
 /**
  * The menu's Channel tab, in [page]: what the channel is watched as (analog video, HDZero) and the band, a tile for each of
- * the band's channels, marked by how good it is to use ([InTheWay]), what the marks say, and at the foot Scan with what it
- * found. Like the rest of the menu it changes [Settings] itself and tells the [MenuView.Listener] what it did; it knows
- * nothing of the radio. [syncChannel]: the menu's own, for a change the Spectrum tab shows too (the band, the channel).
+ * the band's channels, marked by how good it is to use ([InTheWay]) and with a picture of what a scan saw there, what the
+ * marks say, and at the foot Scan (Stop, while it runs) with what it found. Like the rest of the menu it changes [Settings]
+ * itself and tells the [MenuView.Listener] what it did; it knows nothing of the radio. [syncChannel]: the menu's own, for a
+ * change the Spectrum tab shows too (the band, the channel).
  */
 internal class ChannelPage(
     private val page: LinearLayout,
@@ -44,11 +44,13 @@ internal class ChannelPage(
         ellipsize = TextUtils.TruncateAt.END
     }
     private val scanButton = PillButton(ctx, str(R.string.scan)).apply {
-        setOnClickListener { if (state.scanning && state.scanCanStop) on.onStopScan() else on.onScan() }
+        setOnClickListener { if (state.scanning) on.onStopScan() else on.onScan() }
     }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
+    /** What the chips say: each one's name and bars. */
+    private var chipsSay = emptyList<Pair<String, Int>>()
     private var state = MenuState()
 
     init {
@@ -60,7 +62,7 @@ internal class ChannelPage(
         system = Segmented(ctx, systems, if (s.hdzero) 1 else 0) { i ->
             s.hdzero = i == 1
             syncChannel()
-            if (s.channelMhz > 0) on.onTune()
+            if (s.channelMhz > 0 && !state.scanning) on.onTune()   // (a scan looks for both: it goes on)
         }.apply { label = str(R.string.picker_system) }
         head.addView(system, BandPickers.systemParams(head, systems.size))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
@@ -131,9 +133,8 @@ internal class ChannelPage(
             val ch = list.getOrNull(i)
             tile.channel = ch
             tile.chosen = ch?.mhz == s.channelMhz
-            tile.bars = ch?.let { barsOn(it) } ?: 0
-            tile.snapshot = ch?.let { snapshotOn(it) }
         }
+        showFoundOnTiles()
         // a row with no channel goes, and the rows left share the height (fit)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
         showMarks()
@@ -147,7 +148,7 @@ internal class ChannelPage(
             val ch = tile.channel ?: continue
             val way = InTheWay.on(ch.mhz, s.hdzero, state.tunesBeside, heard.orEmpty())
             tile.rating = InTheWay.rating(way)
-            if ((tile.chosen || state.scanAnchorMhz == ch.mhz) && way != null) words = wordsOf(way, ch)
+            if (tile.chosen && way != null) words = wordsOf(way, ch)
         }
         bestLabel.say(str(if (heard == null) R.string.channel_best_adapter else R.string.channel_best))
         takenLabel.visibility = if (tiles.any { it.channel != null && it.rating == Rating.TAKEN }) View.VISIBLE else View.GONE
@@ -160,31 +161,21 @@ internal class ChannelPage(
         InTheWay.BlindSpot -> str(if (s.hdzero) R.string.channel_blind_spot_hdzero else R.string.channel_blind_spot, ch.name)
     }
 
-    /** A tile only shows the scan result for its selected video system; shared RF frequencies are not interchangeable. */
-    private fun foundOn(ch: Channel): Found? =
-        state.found.asSequence()
-            .filter { it.hdz == s.hdzero && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
-            .maxByOrNull { it.snrDb }
-
-    // A stronger detection without a decoded frame must not hide a usable snapshot from another pilot
-    // on the same channel and system.
-    private fun snapshotOn(ch: Channel): Bitmap? =
-        state.found.asSequence()
-            .filter { it.hdz == s.hdzero && it.snapshot != null && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
-            .maxByOrNull { it.snrDb }?.snapshot
-            ?: state.scanSnapshots.entries.asSequence()
-                .filter { it.key.first == s.hdzero && abs(it.key.second - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
-                .minByOrNull { abs(it.key.second - ch.mhz) }?.value
-
-    private fun barsOn(ch: Channel): Int = foundOn(ch)?.let { barsFor(it.snrDb).coerceAtLeast(1) } ?: 0
+    /** Bars on every channel that is in use, by either system; a picture where the tile would tune to what sends it. */
+    private fun showFoundOnTiles() {
+        for (tile in tiles) {
+            val here = tile.channel?.let { ch -> state.found.filter { abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ } }.orEmpty()
+                .sortedByDescending { it.snrDb }
+            tile.bars = here.firstOrNull()?.let { barsFor(it.snrDb).coerceAtLeast(1) } ?: 0
+            tile.still = here.firstNotNullOfOrNull { f -> f.still.takeIf { f.hdz == s.hdzero } }
+        }
+    }
 
     fun render(st: MenuState) {
         state = st
         st.spectrum?.let { lastSweep.note(it, SystemClock.elapsedRealtime()) }   // (there only while the Spectrum tab shows)
-        scanButton.isEnabled = st.radioReady && (!st.scanning || st.scanCanStop)
-        scanButton.say(str(if (st.scanning) {
-            if (st.scanCanStop) R.string.scan_stop else R.string.scan_running
-        } else R.string.scan))
+        scanButton.isEnabled = st.radioReady
+        scanButton.say(str(if (st.scanning) R.string.scan_stop else R.string.scan))
         scanText.sayOrGo(when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
@@ -194,28 +185,35 @@ internal class ChannelPage(
         })
         if (st.found != foundShown) {
             foundShown = st.found
-            showFound(st.found)
-        }
-        // Snapshots arrive asynchronously and are intentionally excluded from Found equality.
-        for (tile in tiles) {
-            tile.bars = tile.channel?.let { barsOn(it) } ?: 0
-            tile.snapshot = tile.channel?.let { snapshotOn(it) }
+            showChips(st.found)
+            showFoundOnTiles()
         }
         showMarks()
     }
 
-    /** A chip for each of [found], the strongest first. */
-    private fun showFound(found: List<Found>) {
-        foundRow.removeAllViews()
-        for (f in found.sortedByDescending { it.snrDb }) {
-            // a signal further than that from any channel is shown, saved and tuned by its own frequency; HDZero
-            // found is on one of HDZero's own channels (R7, not F8)
-            val ch = if (f.hdz) HdzBand.channelAt(f.mhz, Channels.SAME_CHANNEL_MHZ)
-                else Channels.nearest(f.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
+    /**
+     * A chip for each of [found], the strongest first. Only when they have something else to say: a scan measures its finds
+     * again on every pass, and a chip made anew under a finger loses its tap.
+     */
+    private fun showChips(found: List<Found>) {
+        val strongestFirst = found.sortedByDescending { it.snrDb }
+        // a signal further than that from any channel is shown, saved and tuned by its own frequency; HDZero
+        // found is on one of HDZero's own channels (R7, not F8)
+        val channels = strongestFirst.map {
+            if (it.hdz) HdzBand.channelAt(it.mhz, Channels.SAME_CHANNEL_MHZ)
+            else Channels.nearest(it.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
+        }
+        val say = strongestFirst.zip(channels) { f, ch ->
             val name = ch?.name ?: "${f.mhz.roundToInt()}"
-            val chip = FoundChip(ctx, if (f.hdz) "HDZ $name" else name, barsFor(f.snrDb).coerceAtLeast(1))
+            (if (f.hdz) "HDZ $name" else name) to barsFor(f.snrDb).coerceAtLeast(1)
+        }
+        if (say == chipsSay) return
+        chipsSay = say
+        foundRow.removeAllViews()
+        for ((i, f) in strongestFirst.withIndex()) {
+            val chip = FoundChip(ctx, say[i].first, say[i].second)
             chip.setOnClickListener {
-                s.choose(ch, f.mhz, f.hdz)
+                s.choose(channels[i], f.mhz, f.hdz)
                 syncChannel()
                 on.onTune()
             }

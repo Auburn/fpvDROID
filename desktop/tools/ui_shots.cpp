@@ -15,6 +15,7 @@
 #include "app/channels.h"
 #include "app/status_words.h"
 #include "app/text.h"
+#include "dsp/still.h"
 #include "no_signal.h"
 #include "ui/core.h"
 #include "ui/host.h"
@@ -88,6 +89,17 @@ Image card(const std::string &label) {
   return m;
 }
 
+// What a scan has of a transmitter: the field, its flight so many pixels further on.
+std::shared_ptr<const kp::Still> still(int along) {
+  static const Image all = field();
+  Image m = all;
+  for (size_t y = 0; y < static_cast<size_t>(m.h); y++) {
+    const auto line = m.px.begin() + static_cast<std::ptrdiff_t>(y * m.w * 4);
+    std::rotate(line, line + along * 4, line + m.w * 4);
+  }
+  return std::make_shared<const kp::Still>(kp::still_of(m.px.data(), m.w, m.h, 4 / 3.));
+}
+
 // ---- the states ----
 AppState ready() {
   AppState s;
@@ -129,8 +141,9 @@ AppState looking() {
   s.info = w;
   return s;
 }
-const std::vector<Found> kFound = {{5917, "R8", 27, "NTSC", false}, {5769, "R4", 18, "PAL", false},
-                                   {5658, "R1", 9, "NTSC", false}, {5880, "R7", 22, "720p60", true},
+// (R1's so weak that no picture of it was whole)
+const std::vector<Found> kFound = {{5917, "R8", 27, "NTSC", false, still(0)}, {5769, "R4", 18, "PAL", false, still(300)},
+                                   {5658, "R1", 9, "NTSC", false}, {5880, "R7", 22, "720p60", true, still(620)},
                                    {5750, "", 12, "NTSC", false}};
 AppState finds() {
   AppState s = live();
@@ -385,6 +398,16 @@ std::vector<Shot> shots() {
        })});
   add({"channel_hdzero", live(true), [](Settings &s) { s.hdzero = s.hdz_wide = true, s.channel_mhz = 5769; }});
   add({"channel_scanning", scanning()});
+  add({"channel_still_hover", finds(), on_tab(Tab::Channel), [](Stand &d) { d.point("R4"); }});
+  AppState hdzero_finds = live(true);
+  for (const char *name : {"R1", "R4", "R7", "F2"})
+    hdzero_finds.found.push_back({static_cast<double>(channel_named(name)->mhz), name, 22, "720p60", true,
+                                  still(static_cast<int>(hdzero_finds.found.size()) * 240)});
+  for (const int high : {720, 800, 1040})
+    for (const bool hdzero : {false, true})
+      add({"channel_high_" + std::to_string(high) + (hdzero ? "_hdzero" : ""), hdzero ? hdzero_finds : finds(),
+           on_tab(Tab::Channel, [=](Settings &s) { s.hdzero = s.hdz_wide = hdzero, s.channel_mhz = hdzero ? 5769 : 5917; }),
+           {[](Stand &) {}}, high * 16 / 9, high});
   add({"channel_tooltip", finds(), on_tab(Tab::Channel), [](Stand &d) { d.point("R4"); }});
   add({"channel_keyboard", finds(), on_tab(Tab::Channel), [](Stand &d) {
          for (int i = 0; i < 13; i++)

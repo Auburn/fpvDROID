@@ -18,11 +18,16 @@ interface Engine {
     fun close()
     fun superspeed(): Boolean
     /**
-     * Sweep the bands for video (analog, then HDZero on its channels where something wide is on the air); then watch
-     * [preferHz] if it was found (0: the channel watched before), as HDZero if [hdzero] says so and it was found as
-     * that; else the strongest.
+     * Look for video on the bands (analog, then HDZero on its channels where something wide is on the air), over and over
+     * until the next mode call; the status lists what there is ("pilots"). [preferHz] (0: the channel watched before), as
+     * HDZero if [hdzero] says so: the channel chosen, which is listed even where it may be a stronger transmitter's copy.
      */
     fun scan(preferHz: Double, hdzero: Boolean)
+    /**
+     * The picture of a transmitter that the status lists, by its "still" there: rows of [ScanStills.WIDTH] pixels, four
+     * bytes each (R, G, B, 255). null: it is listed no more, or has another one by now.
+     */
+    fun still(id: Long): ByteArray?
     /**
      * [fresh]: another channel (the old picture goes at once), not the same one again after a settings change.
      * [hdzero]: decoded as HDZero, else as analog video.
@@ -34,8 +39,6 @@ interface Engine {
     fun sweep(loHz: Double, hiHz: Double)
     /** What sweeps and scans have seen of [loHz]..[hiHz], as JSON (native/radio/radio.h, Radio::spectrum_json). */
     fun spectrum(loHz: Double, hiHz: Double): String
-    /** The scan picture for a listed pilot: little-endian uint32 width/height followed by tightly packed RGBA pixels. */
-    fun snapshot(id: Long): ByteArray? = null
     fun streamTest(rateSel: Int, seconds: Double)
     // A setter that returns a Boolean sets something a watch only takes when it starts: true when that changed,
     // so that a channel being watched has to be watched again ([watch], not fresh) to have it.
@@ -179,7 +182,7 @@ object Native : Engine {
     external override fun idle()
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String
-    external override fun snapshot(id: Long): ByteArray?
+    external override fun still(id: Long): ByteArray?
     external override fun streamTest(rateSel: Int, seconds: Double)
     external override fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean
     external override fun setGain(db: Double): Boolean

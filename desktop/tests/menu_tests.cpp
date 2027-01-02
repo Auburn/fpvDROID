@@ -2,6 +2,7 @@
 // through a UiHost, over Actions that only write down what was called and settings that are kept nowhere. The clock is
 // moved by hand. ctest: "menu_tests"; desk_menu_tests <name>: the cases whose name begins so.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <set>
@@ -408,6 +409,89 @@ void the_channels_marks() {
       SAME(d.find("scan")->y, scan);
     }
   }
+}
+
+// Two tiles to a row, as high as shows a picture whole, or less: what can be pressed after them, down to the first line of
+// what was found, is in view without rolling the page, but in a window so low that the tiles would be no more than lines.
+void the_channels_are_two_to_a_row() {
+  for (const float scale : {1.f, 1.25f, 1.5f})
+    for (const float width : {380.f, 440.f, 640.f})
+      for (const int height : {500, 720, 800, 1040, 1300})
+        for (const bool hdzero : {false, true}) {
+          Stand d(Tab::Channel, 1280, height, scale);
+          d.set([&](Settings &s) { s.menu_width = width, s.hdzero = hdzero; });
+          d.state.can_give_back = false;
+          d.state.found = {{5917, "R8", 27, "NTSC", false}};
+          d.settle();
+          const Core::Control *const a = d.find("R1"), *const b = d.find("R2"), *const c = d.find("R3");
+          CHECK(a && b && c);
+          if (!a || !b || !c) continue;
+          CHECK(a->y == b->y && b->x > a->x + a->w && c->x == a->x && c->y > a->y + a->h && a->h == c->h);
+          CHECK(std::fabs(a->w - b->w) <= 1 && a->w > 120 * scale);
+          CHECK(a->h <= a->w * (hdzero ? 9 / 16.f : 3 / 4.f) + 1);
+          CHECK(a->h <= 57 * scale || !d.find("##scroll"));
+          const float foot = static_cast<float>(d.h) - 9 * scale;  // the page's
+          const Core::Control *const scan = d.find("scan"), *const chip = d.find("R8##0");
+          if (height >= 720) CHECK(scan->y + scan->h < foot);
+          if (height >= 800) CHECK(chip->y + chip->h < foot);
+          if (height >= 1300 && width < 640) CHECK(a->h > a->w * (hdzero ? 9 / 16.f : 3 / 4.f) - 2 * scale);  // (whole)
+        }
+}
+
+// What a scan found is on its channel's tile as a picture, until it has a newer one or none.
+void the_pictures_of_a_scan() {
+  const auto plain = [](uint8_t r, uint8_t g, uint8_t b, int rows) {
+    kp::Still s;
+    for (int i = 0; i < kp::kStillWidth * rows; i++) s.insert(s.end(), {r, g, b, 255});
+    return std::make_shared<const kp::Still>(std::move(s));
+  };
+  Stand d;
+  d.settle();
+  const auto at = [&](const char *name) {  // near the tile's top, above the words
+    const Core::Control *c = d.find(name);
+    const uint8_t *px = core().raster.pixels() + static_cast<size_t>(c->y + c->h / 8) * core().raster.stride() +
+                        static_cast<size_t>(c->x + c->w / 2) * 4;
+    return std::array<int, 3>{px[0], px[1], px[2]};
+  };
+  using Rgb = std::array<int, 3>;
+  const Rgb none_r4 = at("R4"), none_r5 = at("R5");
+  d.state.found = {{5769, "R4", 18, "PAL", false, plain(200, 30, 40, 180)}, {5806, "R5", 12, "NTSC", false}};
+  d.frame();
+  CHECK(at("R4") == (Rgb{200, 30, 40}));
+  CHECK(at("R5") == none_r5);
+  d.settle();
+  d.frame();
+  CHECK(d.changed.empty());  // (a picture that stays costs nothing)
+  // the next pass: another picture, of another shape, on the same place; the stronger of two on one channel
+  d.state.found[0].still = plain(20, 180, 60, 135);
+  d.state.found.push_back({5771, "", 9, "NTSC", false, plain(1, 2, 3, 180)});
+  d.frame();
+  CHECK(at("R4") == (Rgb{20, 180, 60}));
+  CHECK(!d.changed.empty());
+  SAME(core().pictures.size(), size_t{1});
+  // watched as HDZero the channel has no picture of an analog transmitter, and the other way round
+  d.segment("system", 1, 2);
+  CHECK(at("R4") == at("R3") && core().pictures.empty());
+  d.state.found.push_back({5769, "R4", 15, "720p60", true, plain(10, 20, 220, 135)});
+  d.frame();
+  CHECK(at("R4") == (Rgb{10, 20, 220}));
+  d.segment("system", 0, 2);
+  CHECK(at("R4") == (Rgb{20, 180, 60}));
+  // on another tab they are let go of, and are there again after
+  d.click(Txt::tab_view);
+  CHECK(core().pictures.empty());
+  d.click(Txt::tab_channel);
+  CHECK(at("R4") == (Rgb{20, 180, 60}));
+  // a click on it is the channel's all the same
+  d.took();
+  d.click("R4");
+  SAME(d.took(), Calls{"tune"});
+  SAME(d.s().channel_mhz, 5769);
+  d.click("R8");
+  d.host.mouse_left();
+  d.state.found.clear();
+  d.settle();
+  CHECK(at("R4") == none_r4 && core().pictures.empty());
 }
 
 // The chips of what was found hold still as the scan ends: that is when they are clicked
@@ -898,8 +982,8 @@ void the_adapter_is_given_back() {
   CHECK(!d.find(Txt::give_back));
 }
 
-// It is the last thing on the Channel tab, at the foot of the window, and stays there while a scan finds more and more;
-// where the window is too low for that it comes after what was found, and can be rolled to.
+// It is the last thing on the Channel tab, at the foot of a window with room for all of it, and stays there while a scan
+// finds more and more; where the window is too low for that it comes after what was found, and can be rolled to.
 void giving_back_is_at_the_foot_of_the_channel_tab() {
   const std::vector<Found> all = {{5917, "R8", 27, "NTSC", false}, {5880, "R7", 22, "720p60", true},
                                   {5769, "R4", 18, "PAL", false},  {5658, "R1", 9, "NTSC", false},
@@ -916,7 +1000,7 @@ void giving_back_is_at_the_foot_of_the_channel_tab() {
   for (const float scale : {1.f, 1.25f, 1.5f})
     for (const float width : {380.f, 440.f, 520.f, 640.f})
       for (const bool hdzero : {false, true}) {
-        Stand d(Tab::Channel, 1280, 800, scale);
+        Stand d(Tab::Channel, 1280, 1400, scale);
         d.set([&](Settings &s) { s.menu_width = width, s.hdzero = hdzero; });
         d.settle();
         const Core::Control *row = d.find(Txt::give_back);
@@ -937,7 +1021,7 @@ void giving_back_is_at_the_foot_of_the_channel_tab() {
         SAME(d.find(Txt::give_back)->y, y);
         CHECK(under_the_rest(d));
       }
-  for (const int height : {400, 480, 560}) {
+  for (const int height : {400, 480, 560, 800}) {
     Stand d(Tab::Channel, 900, height);
     d.state.found = all;
     d.settle();
@@ -1642,6 +1726,8 @@ int main(int argc, char **argv) {
       {"the_head", the_head},
       {"the_channel_tab", the_channel_tab},
       {"the_channels_marks", the_channels_marks},
+      {"the_channels_are_two_to_a_row", the_channels_are_two_to_a_row},
+      {"the_pictures_of_a_scan", the_pictures_of_a_scan},
       {"what_was_found_stays_where_it_is", what_was_found_stays_where_it_is},
       {"the_spectrum_tab", the_spectrum_tab},
       {"labels_in_rows", labels_in_rows},

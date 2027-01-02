@@ -24,6 +24,11 @@ A star marks the channels that are best to use, and an orange dot those with Wi-
 channels the app says what is in the way on the one you picked. A channel with neither mark works too: take a starred one if
 you have the choice.
 
+**Scan** looks for video on every channel. On a phone it keeps going round: each channel with video on it gets signal bars and
+a small picture, renewed every few seconds, and what has gone off the air disappears after about half a minute. Tap a channel
+to watch it, or Stop to go back to the one you were on. On a computer it goes round once and ends on the strongest; the bars
+and pictures stay on the channels until the next scan.
+
 - **What others send.** Press Sweep on the Spectrum tab first (on a phone, opening the tab is enough). Channels with Wi-Fi,
   DJI or another digital signal on them then get the dot. An idle Wi-Fi network only costs a channel its star. This is the
   mark that matters most. It is kept for ten minutes after the sweep. Another pilot's analog video gets no mark, as the app
@@ -211,7 +216,7 @@ The [DVR technical notes](development.md#android-dvr) describe how it picks an e
 
 ## HDZero in detail
 
-Switch from Analog to HDZero on the Channel tab, or let a scan find the VTX (its channels are marked "HDZ"). The tab
+Switch from Analog to HDZero on the Channel tab, or tap the VTX in what a scan finds (marked "HDZ"). The tab
 then shows the two bands HDZero's goggles have: Raceband (R1-R8, E1, F1, F2 and F4) and Lowband (L1-L8, for a VTX with
 its low band unlocked).
 

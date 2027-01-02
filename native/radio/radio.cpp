@@ -17,7 +17,7 @@
 namespace kp {
 
 namespace {
-constexpr double kCapture = 0.11;    // s of IQ per scan step (60 ms acquisition + enough lines for PAL snapshots)
+constexpr double kCapture = 0.11;    // s of IQ per scan step (60 ms acquisition + a whole PAL field, wherever that ends)
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
 constexpr double kBurstSpan = 0.006;  // ... in a USB 2 link's bursts, nine times as long in coming (30 of them, 52 ms)
 constexpr double kTestHz = 5769e6;    // where a stream test tunes with no channel watched before
@@ -266,11 +266,12 @@ void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
 
 // The four mode calls do nothing on a radio that is not open, and that is decided under the lock open() and
 // close() set _open under: a call that races a close cannot leave the closed radio in its mode.
-void Radio::scan(double prefer_hz, Kind prefer_kind) {
+void Radio::scan(double prefer_hz, Kind prefer_kind, bool repeat) {
   std::lock_guard<std::mutex> l(_m);
   if (!_open) return;
   _resume_hz = prefer_hz > 0 ? prefer_hz : _mode == Mode::Watch ? _watch_hz : 0;
   _resume_kind = prefer_hz > 0 ? prefer_kind : _watch_kind;
+  _scan_repeats = repeat;
   _mode = Mode::Scan;
   _mode_epoch++;
   // the status says "scan" from here on: its progress with it, not what the scan before left (the DSP thread
@@ -464,13 +465,18 @@ void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
 }
 
 void Radio::begin_scan() {
-  auto plan = _scan.start();
-  _plan_n = plan.size();
-  _step = 0;
   {
     std::lock_guard<std::mutex> l(_m);
     _pilots.begin_scan();  // the status lists this scan's pilots from here on
   }
+  scan_pass();
+}
+
+// Once over the plan, and then its last part (start_tries).
+void Radio::scan_pass() {
+  auto plan = _scan.start();
+  _plan_n = plan.size();
+  _step = 0;
   _tries.clear();
   _steps_before = 0;
   _candidates.clear();
@@ -522,7 +528,6 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 // and the paths' time offset is measured again (it is a number of samples, so it depends on the rate).
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
-  _gate.reset();  // do not carry a torn-frame gate or hidden-frame count across RF channels
   AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
   setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
@@ -531,7 +536,6 @@ void Radio::new_analog_watch(const Bank &b) {
   _repair.new_stream();
   _live_snr.restart();
   std::lock_guard<std::mutex> l(_m);
-  _analog_hz = b.centre_hz + b.shift_hz;
   _analog = std::move(made);
 }
 
@@ -692,22 +696,20 @@ void Radio::scan_step_done() {
   const auto humps = _humps;
   std::vector<Pilot> found;
   for (const auto &h : humps) {
-    std::vector<uint8_t> snapshot;
-    const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz,
-                                {.clock_hz = AdapterLines::clock_from(centre)}, &snapshot);
+    const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz, {.clock_hz = AdapterLines::clock_from(centre)});
     KP_LOGI("scan: %.1f MHz hump %+.2f MHz (%.1f MHz wide, %.1f dB) -> %s %s lock %.2f", centre / 1e6,
             h.offset_hz / 1e6, h.width_hz / 1e6, h.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
-    if (vc.video) found.push_back(pilot_of(centre + h.offset_hz, h, vc, std::move(snapshot)));
+    if (vc.video) found.push_back(pilot_of(centre + h.offset_hz, h, vc));
   }
   const bool done = _steps.done();
   if (!scan_progress(found) || !done) return;
   // the plan done: its last part, then the end
-  const bool more = _superspeed ? start_tries(hdz_scan_tries(), 1, kHdzLockCapture)
+  const bool more = _superspeed ? start_tries(hdz_scan_tries(), 1, kHdzCapture)
                                 : start_tries(folded_scan_tries(), kFoldedSel, kCapture);
   if (!more) finish_scan();
 }
 
-Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc, std::vector<uint8_t> snapshot) {
+Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc) {
   Pilot pl;
   pl.mhz = hz / 1e6;
   const auto *ch = nearest_channel(pl.mhz);
@@ -716,10 +718,7 @@ Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc, std::vecto
   pl.snr_db = h.snr_db;
   pl.lock = vc.lock;
   pl.seen_ms = now_ms();
-  if (!snapshot.empty()) {
-    pl.pic_id = _next_pic_id++;
-    pl.pic = std::make_shared<const std::vector<uint8_t>>(std::move(snapshot));
-  }
+  if (!vc.still.empty()) pl.still = std::make_shared<const Still>(vc.still);
   return pl;
 }
 
@@ -727,21 +726,13 @@ Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc, std::vecto
 // more.
 bool Radio::scan_progress(const std::vector<Pilot> &found) {
   std::lock_guard<std::mutex> l(_m);
-  // Keep the most recent decoded pictures addressable even after begin_scan clears the live pilot list.
-  // Android requests these asynchronously and may not fetch one until the next scan pass has started.
-  for (const Pilot &p : found)
-    if (p.pic_id != 0 && p.pic) _scan_pictures[p.pic_id] = p.pic;
-  while (_scan_pictures.size() > 64) _scan_pictures.erase(_scan_pictures.begin());
   // A mode call made since this bank's mode was read (from another thread, while this step was analysed)
   // has the last word: the status shows its progress (a scan called again starts at 0), and the end of
   // this scan does not put a watch of its own choosing over it. The next bank takes that call up.
   const bool current = _mode_epoch == _epoch_seen;
   if (current) {
-    // Progress is measured against the fixed original scan plan. Extra retunes validate signals found at the
-    // current step; they keep the counter there instead of increasing the total. The final candidate checks also
-    // remain on the last step until the scan is actually complete.
-    const size_t total = _plan_n.load();
-    _step = total > 0 ? std::min(_scan.base_done(), total - 1) : 0;
+    _step = _steps_before + _steps.at();
+    _plan_n = _steps_before + _steps.size();  // with the extra steps given so far
   }
   // this step's pilots into the list, less any that is only a strong VTX's copy (pilots.h)
   for (const auto &c : _pilots.add(found, _resume_hz / 1e6))
@@ -761,28 +752,20 @@ bool Radio::start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds
   return true;
 }
 
-// A bank for the try under way. Folded tries retune before analysis; HDZero stays put if a locked decoder needs more samples.
+// A bank for the try under way: once its capture is whole it is looked at, and then comes the next one's retune. Not
+// before: a decoder locks sooner than it has a whole picture, and then the same place is looked at once more, for longer.
 void Radio::handle_scan_try(Bank &b) {
   if (_steps.done() || !capture_step(b)) return;
   const ScanTry &tried = _tries[_steps.at()];
   const double centre = _steps.centre_hz();
   const std::vector<cf> x = _steps.iq();
-  // Folded USB-2 tries do not need more IQ after decoding, so let the tuner settle while they are analysed.
-  // HDZero must stay on this frequency if a lock needs the extended capture for its first complete picture.
-  if (!tried.extend_for_picture) next_step();
   std::vector<Pilot> found;
-  if (const std::optional<Pilot> p = tried.look(x, centre)) {
-    // A decoder can lock before its first complete frame. Spend the longer capture only on that case:
-    // unlocked channels keep the short scan time, and 720p60 can finish without an extension.
-    if (tried.extend_for_picture && !p->pic && _steps.need() < static_cast<size_t>(kHdzCapture * kFs)) {
-      _steps.want(static_cast<size_t>(kHdzCapture * kFs));
-      return;
-    }
-    Pilot pilot = *p;
-    if (pilot.pic && pilot.pic_id == 0) pilot.pic_id = _next_pic_id++;
-    found.push_back(std::move(pilot));
+  if (std::optional<Pilot> p = tried.look(x, centre)) {
+    if (const auto longer = static_cast<size_t>(tried.for_still * kFs); !p->still && _steps.need() < longer)
+      return _steps.want(longer);
+    found.push_back(std::move(*p));
   }
-  if (tried.extend_for_picture) next_step();
+  next_step();
   if (scan_progress(found) && _steps.done()) finish_scan();
 }
 
@@ -790,31 +773,32 @@ void Radio::handle_scan_try(Bank &b) {
 std::vector<Radio::ScanTry> Radio::folded_scan_tries() {
   std::vector<ScanTry> out;
   for (const auto &c : _candidates.pick())
-    out.push_back({c.hz, [this, c](const std::vector<cf> &x, double centre_hz) -> std::optional<Pilot> {
-      std::vector<uint8_t> snapshot;
-      const VideoCheck vc = check_video(x.data(), x.size(), Unfolder::kFs, c.hz - centre_hz, {}, &snapshot);
+    out.push_back({c.hz, [c](const std::vector<cf> &x, double centre_hz) -> std::optional<Pilot> {
+      const VideoCheck vc = check_video(x.data(), x.size(), Unfolder::kFs, c.hz - centre_hz);
       KP_LOGI("scan: %.1f MHz (%.1f MHz wide, %.1f dB), folded -> %s %s lock %.2f", c.hz / 1e6, c.hump.width_hz / 1e6,
               c.hump.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
       if (!vc.video) return std::nullopt;
-      return pilot_of(c.hz, c.hump, vc, std::move(snapshot));
+      return pilot_of(c.hz, c.hump, vc);
     }});
   KP_LOGI("scan: USB 2, %zu signal(s) to look at one by one", out.size());
   return out;
 }
 
-std::vector<uint8_t> Radio::snapshot(uint64_t id) {
-  if (id == 0) return {};
+std::shared_ptr<const Still> Radio::still(uint64_t id) {
   std::lock_guard<std::mutex> l(_m);
-  const auto it = _scan_pictures.find(id);
-  return it == _scan_pictures.end() || !it->second ? std::vector<uint8_t>() : *it->second;
+  return _pilots.still(id);
 }
 
 // After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
-// for all the same; nothing asked for, idle. Not over a mode call made meanwhile.
+// for all the same; nothing asked for, idle. A scan that repeats goes round again. Not over a mode call made meanwhile.
 void Radio::finish_scan() {
-  std::lock_guard<std::mutex> l(_m);
+  std::unique_lock<std::mutex> l(_m);
   if (_mode_epoch != _epoch_seen) return;
-  _step = _plan_n.load();  // only report the final step complete after candidate validation is finished
+  if (_scan_repeats) {
+    _pilots.next_pass();
+    l.unlock();
+    return scan_pass();
+  }
   const WatchPick w = _pilots.watch_after_scan(_resume_hz / 1e6, _resume_kind);
   KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu place(s) tried by themselves%s", _pilots.list().size(),
           _scan.given(), _tries.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");

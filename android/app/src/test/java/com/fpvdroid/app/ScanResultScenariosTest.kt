@@ -1,172 +1,162 @@
 package com.fpvdroid.app
 
+import android.graphics.Color
 import com.fpvdroid.app.FakeEngine.Pilot
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
- * What a scan leaves, against the fake native side: found signals that are only what the last scan saw, the scan
- * that is owed after one was cut short, and a transmitter off the channel grid.
+ * What a scan finds, against the fake native side: found signals that are only what the scan lists now, their pictures on
+ * the channels' tiles, the scan that is owed after one was cut short, and a transmitter off the channel grid.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class ScanResultScenariosTest : MenuScenarioSteps() {
-    @Test
-    fun scanSnapshotIsFetchedLazilyOnChannelTabAndBoundToItsTile() {
-        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
-            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
-        }
-        plug(adapter(), broadcast = false)
-        launch()
-        showTab(R.string.tab_spectrum)
-        advance(300)
-        assertEquals("do not fetch tile images while another tab is visible", 0, fake.count("snapshot"))
+    private fun picker(label: Int) = views(menu).filterIsInstance<Segmented>().first { it.isShown && it.label == str(label) }
+    private fun chip(says: String) = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == says }
 
-        // Return to Channel before the scan result arrives; the snapshot request is lazy and tab-scoped.
-        showTab(R.string.tab_channel)
-        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 42L)))
-        advance(300)
-        waitUntil("the scan snapshot is loaded") { tile("R4").snapshot != null }
-        assertEquals(listOf(call("snapshot", 42L)), fake.calls("snapshot"))
-        assertTrue("the matching channel tile owns the loaded snapshot", tile("R4").snapshot != null)
-
-        // Two misses followed by a sighting reset the miss count for this channel.
-        repeat(2) {
-            fake.finishScan(emptyList())
-            advance(300)
-            assertTrue("keep the still through two missed sweeps", tile("R4").snapshot != null)
-        }
-        fake.finishScan(listOf(Pilot(5769.1, "R4", 29.0, picId = 43L)))
-        advance(300)
-        assertTrue("a new sighting refreshes the still", tile("R4").snapshot != null)
-        repeat(2) {
-            fake.finishScan(emptyList())
-            advance(300)
-            assertTrue("keep the refreshed still through two misses", tile("R4").snapshot != null)
-        }
-        // After the third complete miss, both the stale result and its still must disappear.
-        fake.finishScan(emptyList())
-        advance(300)
-        assertTrue("expire the still after three missed sweeps", tile("R4").snapshot == null)
-        assertFalse("expire the stale detection chip too", "R4" in chips())
-    }
-
-    @Test
-    fun delayedSnapshotCannotRestoreStillAfterItsChannelExpires() {
-        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
-            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
-        }
-        fake.holdSnapshot()
-        plug(adapter(), broadcast = false)
-        launch()
-        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 52L)))
-        advance(300)
-        waitUntil("snapshot fetch is in flight") { fake.count("snapshot") == 1 }
-        repeat(3) {
-            fake.finishScan(emptyList())
-            advance(300)
-        }
-        assertTrue("the expired tile is empty before the fetch completes", tile("R4").snapshot == null)
-        fake.releaseSnapshot()
-        waitUntil("the delayed native snapshot returns") { fake.snapshotsReturned == 1 }
-        advance(300)
-        assertTrue("a late snapshot cannot resurrect an expired tile", tile("R4").snapshot == null)
-        assertFalse("the expired detection is gone", "R4" in chips())
-    }
-
-    @Test
-    fun usbStreamTestTakingOverScanDoesNotCountAsACompletedSweep() {
-        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
-            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
-        }
-        plug(adapter(), broadcast = false)
-        launch()
-        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 57L)))
-        advance(300)
-        waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
-        showTab(R.string.tab_channel)
-
-        activity.onScan()
-        assertTrue("manual scan started", fake.mode == "scan")
-        activity.onUsbCheck()
-        assertTrue("USB stream test takes over the radio", fake.mode == "test")
-        fake.finishStreamTest(40.0, seconds = 1.0)
-        advance(300)
-        assertTrue("a stream-test takeover is not a missed sweep", tile("R4").snapshot != null)
-    }
-
-    @Test
-    fun interruptedScanDoesNotCountAsAMissedSweep() {
-        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
-            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
-        }
-        plug(adapter(), broadcast = false)
-        launch()
-        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 61L)))
-        advance(300)
-        waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
-        showTab(R.string.tab_channel)
-
-        activity.onScan()
-        assertTrue("manual scan started", fake.mode == "scan")
-        controller.pause().stop()
-        settle()
-        controller.restart().resume()
-        waitUntil("the radio resumes") { link.state == State.RUNNING }
-        settle()
-        fake.finishScan(emptyList())
-        advance(300)
-        assertTrue("an interrupted pass is not a missed sweep", tile("R4").snapshot != null)
-    }
-
-    // ------------------------------------------------------------------------------------------ stale scan results
-    @Test
-    fun discoveryKeepsResultsUntilSelectionAndManualScanCanReplaceThem() {
+    /** A first run, scanning. */
+    private fun scanning() {
         plug(adapter(), broadcast = false)
         launch()
         assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
         advance(300)
-        fake.finishScan(listOf(Pilot(5769.2, "R4", 31.0), Pilot(5760.4, "F2", 12.0)))
+    }
+
+    /** A picture all of one grey (a PC's bitmaps have red and blue the other way round than Android's), 4:3 or [rows] high. */
+    private fun grey(level: Int, rows: Int = 180) = ByteArray(ScanStills.WIDTH * rows * 4) { if (it % 4 == 3) -1 else level.toByte() }
+
+    // ------------------------------------------------------------------------------------------ what is found
+    @Test
+    fun whatAScanFoundStaysAfterItAndIsGoneWithTheNext() {
+        scanning()
+        fake.scanFinds(Pilot(5769.2, "R4", 31.0), Pilot(5760.4, "F2", 12.0))
         advance(300)
-        assertEquals("automatic discovery does not choose a channel", 0, savedSettings().channelMhz)
-        assertEquals(setOf("R4", "F2"), chips().toSet())
+        assertEquals(listOf("R4", "F2"), chips())
         assertTrue("bars on R4", tile("R4").bars > 0)
-        // A result chip explicitly selects the measured transmitter frequency.
-        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "R4" }
+        click(pill(R.string.scan_stop))
+        advance(10_000)
+        assertEquals("idle", fake.mode)
+        assertEquals("what it found, after Stop", listOf("R4", "F2"), chips())
+        // while that stands, the channel is tuned where its transmitter was measured, and tuned there again for a setting
+        layOut()
         fake.clearCalls()
-        click(chip)
-        assertEquals(5769, savedSettings().channelMhz)
-        assertEquals(listOf(call("watch", 5769.2e6, true)), fake.calls("watch"))
+        click(tile("R4"))
+        showTab(R.string.tab_signal)
+        pickRate(SampleRate.R20)
+        assertEquals(listOf(call("watch", 5769.2e6, true), call("watch", 5769.2e6, false)), fake.calls("watch"))
+        showTab(R.string.tab_channel)
+        assertEquals(listOf("R4", "F2"), chips())
 
-        // Manual Scan clears that selection; an empty pass leaves the picker scanning with no stale chips.
-        fake.clearCalls()
+        advance(10_000)   // the pilots age: the radio last saw them 20 s ago
         click(pill(R.string.scan))
-        assertEquals(0, savedSettings().channelMhz)
-        assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
-        fake.finishScan(emptyList())
         advance(300)
-        assertTrue("manual scan continues", fake.mode == "scan")
-        assertEquals(emptyList<String>(), chips())
+        assertEquals("no chips from the scan before", emptyList<String>(), chips())
         assertEquals("no bars on R4", 0, tile("R4").bars)
-
+        fake.scanFinds()
+        advance(300)
         fake.clearCalls()
         layOut()
         click(tile("R4"))
-        assertEquals("the nominal frequency after an empty scan", listOf(call("watch", 5769e6, true)), fake.calls("watch"))
+        assertEquals("the nominal frequency, not the old transmitter's", listOf(call("watch", 5769e6, true)), fake.calls("watch"))
+    }
+
+    /** The radio lists a strong transmitter's copy until it comes to the transmitter, and then takes it back (pilots.h). */
+    @Test
+    fun whatTheRadioTakesBackIsGone() {
+        scanning()
+        fake.stills[1] = grey(90)
+        repeat(3) {
+            fake.scanFinds(Pilot(5757.0, "F2", 18.0, still = 1))
+            advance(300)
+            assertEquals(listOf("F2"), chips())
+            fake.scanFinds(Pilot(5769.0, "R4", 31.0, still = 1))
+            advance(300)
+            assertEquals(listOf("R4"), chips())
+        }
+        pick(picker(R.string.picker_band), Channels.indexOf('F'), Channels.bands.size)
+        assertNull(tile("F2").still)
+        assertEquals(0, tile("F2").bars)
+    }
+
+    /** A scan measures its finds again and again. A chip that says the same as before is the same one: a finger may be on it. */
+    @Test
+    fun aChipStaysWhileItSaysTheSame() {
+        scanning()
+        fake.scanFinds(Pilot(5769.2, "R4", 31.0), Pilot(5843.0, "R6", 22.0))
+        advance(300)
+        val r4 = chip("R4")
+        fake.scanFinds(Pilot(5769.4, "R4", 29.5, still = 1), Pilot(5843.1, "R6", 21.0))
+        advance(300)
+        assertSame(r4, chip("R4"))
+        fake.scanFinds(Pilot(5769.4, "R4", 12.0), Pilot(5843.1, "R6", 21.0))
+        advance(300)
+        assertNotSame("other bars, and another place", r4, chip("R4"))
+        assertEquals(listOf("R6", "R4"), chips())
+    }
+
+    // ------------------------------------------------------------------------------------------ the pictures
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)   // (bitmaps that hold their pixels as Android's do)
+    fun aTileShowsThePictureOfWhatIsOnItsChannel() {
+        scanning()
+        fake.stills[7] = grey(120)
+        fake.scanFinds(Pilot(5769.2, "R4", 31.0, still = 7), Pilot(5843.0, "R6", 22.0))
+        advance(1000)
+        val first = checkNotNull(tile("R4").still)
+        assertEquals(240 to 180, first.width to first.height)
+        assertEquals(Color.rgb(120, 120, 120), first.getPixel(100, 100))
+        assertNull("none yet", tile("R6").still)
+        assertEquals("read once", 1, fake.count("still"))
+        // its next one, in HDZero's other shape or not, takes its place; the watch keeps it
+        fake.stills[8] = grey(200, rows = 135)
+        fake.scanFinds(Pilot(5769.2, "R4", 31.0, still = 8))
+        advance(300)
+        assertEquals(135, tile("R4").still?.height)
+        click(tile("R4"))
+        advance(1000)
+        assertEquals("watch", fake.mode)
+        assertEquals(135, tile("R4").still?.height)
+        assertEquals(2, fake.count("still"))
+        // gone by the time it is asked for: no picture, and it is asked for again
+        click(pill(R.string.scan))
+        fake.scanFinds(Pilot(5769.2, "R4", 31.0, still = 9))
+        advance(300)
+        assertNull(tile("R4").still)
+        fake.stills[9] = grey(50)
+        advance(300)
+        assertEquals(180, tile("R4").still?.height)
+    }
+
+    /** HDZero on R5 is no picture that the analog tile R5 would tune to, though the channel is taken all the same. */
+    @Test
+    fun aTileShowsNoPictureOfTheOtherSystem() {
+        scanning()
+        fake.stills[3] = grey(90)
+        fake.scanFinds(Pilot(5806.0, "R5", 31.0, "HDZero", hdz = true, still = 3))
+        advance(300)
+        assertNull(tile("R5").still)
+        assertTrue(tile("R5").bars > 0)
+        pick(picker(R.string.picker_system), 1, 2)
+        assertEquals(180, tile("R5").still?.height)
+        assertEquals("scan", fake.mode)
     }
 
     // ------------------------------------------------------------------------------------------ a scan cut short
     @Test
-    fun manualScanResumesAfterBackgroundAndStopsOnlyAfterAChannelIsSelected() {
+    fun scanCutShortByALongAbsenceRunsWhenTheRadioIsBackAndNotAgainAfterAShortTrip() {
         running()
         click(pill(R.string.scan))
-        assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
+        assertEquals(listOf(call("scan", f2)), fake.calls("scan"))
         advance(300)
         controller.pause().stop()
         settle()
@@ -177,14 +167,10 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         controller.restart().resume()
         waitUntil("the radio up again") { link.state == State.RUNNING }
         settle()
-        assertEquals("the owed scan runs", listOf(call("scan", 0.0)), fake.calls("scan"))
+        assertEquals("the owed scan runs", listOf(call("scan", f2)), fake.calls("scan"))
         advance(300)
-        fake.finishScan(emptyList())
-        advance(300)
-        assertTrue("manual discovery keeps scanning", fake.mode == "scan")
+        click(pill(R.string.scan_stop))
 
-        // Selecting a channel ends the manual scan and clears the owed work.
-        click(tile("F2"))
         fake.clearCalls()
         controller.pause().stop()
         settle()
@@ -192,26 +178,33 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         controller.restart().resume()
         settle()
         advance(500)
-        assertEquals("no scan is owed after selection", 0, fake.count("scan"))
+        assertEquals("no scan is owed any more", 0, fake.count("scan"))
         assertEquals(listOf(call("watch", f2, true)), fake.calls("watch"))
+    }
+
+    /** The app closed in the middle of a scan: the channel chosen before it is the one it comes back to. */
+    @Test
+    fun aScanLeavesTheSavedChannelAlone() {
+        running()
+        click(pill(R.string.scan))
+        advance(300)
+        controller.pause().stop().destroy()
+        settle()
+        assertEquals(5760, savedSettings().channelMhz)
     }
 
     // ------------------------------------------------------------------------------------------ off-grid transmitter
     @Test
-    fun offGridTransmitterCanBeSelectedByItsOwnFrequency() {
-        plug(adapter(), broadcast = false)
-        launch()
+    fun offGridTransmitterIsSavedShownAndTunedByItsOwnFrequency() {
+        scanning()
+        fake.scanFinds(Pilot(5653.0, "R1", 30.0))   // 5 MHz below R1 (5658): on no channel
         advance(300)
-        fake.finishScan(listOf(Pilot(5653.0, "R1", 30.0)))   // 5 MHz below R1 (5658): on no channel
-        advance(300)
-        assertEquals("automatic discovery does not auto-select", 0, savedSettings().channelMhz)
+        click(chip("5653"))
+        assertEquals(5653, savedSettings().channelMhz)
         assertFalse("R1 is not chosen", tile("R1").chosen)
         assertTrue("no tile is chosen", views(menu).filterIsInstance<ChannelTile>().none { it.chosen })
         assertEquals(listOf("5653"), chips())
 
-        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "5653" }
-        click(chip)
-        assertEquals(5653, savedSettings().channelMhz)
         controller.pause().stop().destroy()
         settle()
         fake.clearCalls()

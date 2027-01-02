@@ -26,7 +26,6 @@ std::vector<double> ScanPlan::hz_of(const std::vector<Extra> &extra) {
 
 std::vector<double> ScanPlan::start() {
   _owed = 0;
-  _base_done = 0;
   _whole.clear();
   _given.clear();
   _pending.clear();
@@ -74,8 +73,6 @@ std::vector<ScanPlan::Extra> ScanPlan::step(double centre_hz, const std::vector<
     _owed--;
     return out;
   }
-  // This is an original plan step. Inserted validation retunes are deliberately invisible to the progress total.
-  _base_done++;
   std::vector<Part> now;
   for (const auto &c : cut) now.push_back(Part{centre_hz + c.f0_hz, centre_hz + c.f1_hz, c.cut_hi, c.snr_db});
   std::vector<bool> used(now.size(), false);

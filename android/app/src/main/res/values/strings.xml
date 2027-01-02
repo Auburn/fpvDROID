@@ -65,7 +65,6 @@
     <string name="picker_hdzero_band">HDZero band</string>
     <string name="scan">Scan</string>
     <string name="scan_stop">Stop</string>
-    <string name="scan_running">Scanning</string>
     <!-- beside Scan while it runs: "12 of 48" -->
     <string name="scan_progress">%1$d of %2$d</string>
     <string name="scan_found_nothing">No video found on any channel</string>
@@ -191,8 +190,6 @@
     <string name="hdzero_hide_detail">Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
-    <string name="video_preview">Video Preview</string>
-    <string name="video_preview_detail">When on, scan all channels until you select one. The live feed then appears in the preview; decoded snapshots stay in their channel squares</string>
     <string name="sample_rate">SDR sample rate MS/s</string>
     <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
@@ -348,7 +345,6 @@
     <string name="spectrum_analog_only">Only analog and HDZero video can be shown</string>
     <string name="spectrum_in_use">In use</string>
     <string name="spectrum_idle_wifi">Only idle Wi-Fi</string>
-    <string name="spectrum_waiting_scan">Waiting for the scan</string>
     <string name="spectrum_span">%1$d–%2$d MHz</string>
     <string name="spectrum_no_signals">No signals</string>
     <!-- on a Wi-Fi network's chip, after its name -->
@@ -481,7 +477,7 @@
     <string name="hdzero_usb2_set">HDZero needs USB 3. Set USB mode to Auto on the Signal tab, then unplug the adapter and plug it back in.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>
-    <string name="status_scanning_detail">Looking for video on every channel.</string>
+    <string name="status_scanning_detail">Looking for video on every channel, until you pick one.</string>
     <string name="status_sweeping">Spectrum</string>
     <string name="status_sweeping_detail">Picture paused while sweeping.</string>
     <string name="status_usb_test">USB check</string>
@@ -493,7 +489,6 @@
     <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
-    <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>
     <string name="status_looking">Looking for a picture…</string>
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>

@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dsp/still.h"
 #include "host.h"
 #include "imgui.h"
 #include "raster.h"
@@ -43,6 +44,17 @@ struct Core {
   std::unordered_map<ImGuiID, Motion> motions;
   // Where the thing is now on its way to `to`, there in `ms`, quick at first. Not seen in the frame before: there at once.
   float move(ImGuiID id, float to, float ms);
+
+  // ---- the stills that are drawn: each ImGui's texture from the first frame it is in until one that is without it ----
+  struct Picture {
+    std::shared_ptr<const Still> of;
+    std::unique_ptr<ImTextureData> texture;
+    int seen = 0;  // the last frame it was in
+  };
+  std::vector<Picture> pictures;
+  int pictures_made = 0;
+  ImTextureData &texture(const std::shared_ptr<const Still> &still);
+  void drop_pictures();  // those that the frame just drawn is without
 
   // ---- the pointer ----
   bool pointer_in = false;          // on the menu, or dragging something of it

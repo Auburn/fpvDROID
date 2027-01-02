@@ -56,8 +56,6 @@ public:
   // find_step_signals found in its spectrum (relative to centre_hz). Returns the extra steps to take next, in order.
   std::vector<Extra> step(double centre_hz, const std::vector<Hump> &whole, const std::vector<CutSignal> &cut);
   size_t given() const { return _given.size(); }
-  // Number of original plan steps completed; inserted validation steps do not change scan progress.
-  size_t base_done() const { return _base_done; }
   // The steps to take, as Steps::insert takes them.
   static std::vector<double> hz_of(const std::vector<Extra> &extra);
 
@@ -72,7 +70,6 @@ private:
   void give(const Extra &e, std::vector<Extra> &out);
 
   size_t _owed = 0;  // extra steps given and not yet taken: the next _owed calls of step() are those steps
-  size_t _base_done = 0;  // original plan steps completed, excluding inserted validation retunes
   std::vector<std::pair<double, double>> _whole;  // Hz: signals seen whole in this scan
   std::vector<double> _given;                     // the extra steps asked for in this scan
   std::vector<Part> _pending;                     // cut in the plan's step before, waiting for its next

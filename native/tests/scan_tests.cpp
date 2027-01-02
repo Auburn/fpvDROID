@@ -54,34 +54,6 @@ static void pilots_seen_again() {
   CHECK(l.list().size() == 2 && p.mhz == 5770.5 && p.snr_db == 18 && p.seen_ms == 300);
 }
 
-// A later measurement can be better without a frame; a weaker step can be the first to finish one.
-// Keep the best measurement and the best available picture (including its lookup ID) independently.
-static void pilots_keep_best_picture_and_measurement() {
-  Pilots l;
-  Pilot first = seen(5769, 30, 100);
-  first.pic_id = 10;
-  first.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{1, 2, 3});
-  l.add({first}, 0);
-
-  l.add({seen(5769.5, 32, 200)}, 0);  // stronger measurement, no new frame
-  CHECK(l.list().size() == 1 && l.list()[0].snr_db == 32 && l.list()[0].pic_id == 10 && l.list()[0].pic == first.pic);
-
-  Pilot weaker = seen(5769.2, 20, 300);
-  weaker.pic_id = 11;
-  weaker.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{4, 5, 6});
-  l.add({weaker}, 0);  // weaker, later picture: keep the best picture already held
-  CHECK(l.list().size() == 1 && l.list()[0].snr_db == 32 && l.list()[0].pic_id == 10 && l.list()[0].pic == first.pic);
-
-  Pilot no_picture = seen(5806, 31, 400);
-  l.add({no_picture}, 0);
-  Pilot first_picture = seen(5806.2, 18, 500);
-  first_picture.pic_id = 12;
-  first_picture.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{7, 8, 9});
-  l.add({first_picture}, 0);  // weaker, but the first complete frame for this pilot
-  const auto it = std::find_if(l.list().begin(), l.list().end(), [](const Pilot &p) { return p.mhz > 5800; });
-  CHECK(it != l.list().end() && it->snr_db == 31 && it->pic_id == 12 && it->pic == first_picture.pic);
-}
-
 // A scan starts with nothing listed, so the last scan's pilots hide none of this one's.
 static void pilots_a_scan_starts_empty() {
   Pilots l;
@@ -90,6 +62,72 @@ static void pilots_a_scan_starts_empty() {
   CHECK(l.list().empty());
   l.add({seen(5744, 30)}, 0);
   CHECK(mhz_of(l) == Mhz({5744}));
+}
+
+// A scan that repeats keeps its list: a pilot leaves it after kMissedPasses passes in a row that did not see it, and the
+// first sighting of a pass takes the last pass's place, however much weaker.
+static void pilots_from_pass_to_pass() {
+  Pilots l;
+  l.add({seen(5732, 40), seen(5806, 30)}, 0);
+  l.next_pass();
+  l.add({seen(5734, 20), seen(5806, 30)}, 0);  // (20 dB down: it has moved)
+  CHECK(mhz_of(l) == Mhz({5806, 5734}) && l.list()[1].snr_db == 20);
+  l.add({seen(5733, 15)}, 0);  // a worse view in the same pass is none
+  CHECK(l.list()[1].mhz == 5734 && l.list()[1].snr_db == 20);
+  for (int missed = 1; missed <= Pilots::kMissedPasses; missed++) {
+    l.next_pass();
+    CHECK(mhz_of(l) == Mhz({5806, 5734}));
+    l.add({seen(5806, 30)}, 0);
+  }
+  l.next_pass();
+  CHECK(mhz_of(l) == Mhz({5806}));
+  for (int missed = 1; missed < Pilots::kMissedPasses; missed++) l.next_pass();
+  l.add({seen(5806, 30)}, 0);  // seen in time: its passes are counted from here
+  for (int missed = 0; missed < Pilots::kMissedPasses; missed++) l.next_pass();
+  CHECK(mhz_of(l) == Mhz({5806}));
+}
+
+// A copy the scan comes to before its VTX is listed for that moment in the first pass alone: in the next ones the VTX is
+// there from the pass before.
+static void pilots_a_copy_shows_once() {
+  Pilots l;
+  l.add({seen(5757, 18)}, 0);
+  CHECK(mhz_of(l) == Mhz({5757}));
+  l.add({seen(5769, 31)}, 0);
+  CHECK(mhz_of(l) == Mhz({5769}));
+  for (int pass = 0; pass < 4; pass++) {
+    l.next_pass();
+    CHECK(l.add({seen(5757, 18)}, 0).size() == 1 && mhz_of(l) == Mhz({5769}));
+    l.add({seen(5769, 31)}, 0);
+  }
+}
+
+// A pilot shows the last picture there was of it, whichever sighting that came with; each has a number of its own, by
+// which it is there for as long as it is listed.
+static void pilots_stills() {
+  const auto with = [](Pilot p, uint8_t grey) {
+    p.still = std::make_shared<const Still>(Still{grey});
+    return p;
+  };
+  const auto shows = [](const Pilots &l, uint8_t grey) {
+    const Pilot &p = l.list()[0];
+    return p.still && *p.still == Still{grey} && p.still_id && l.still(p.still_id) == p.still;
+  };
+  Pilots l;
+  l.add({seen(5769, 30)}, 0);
+  CHECK(!l.list()[0].still && l.list()[0].still_id == 0 && !l.still(0));
+  l.add({with(seen(5769, 20), 1)}, 0);  // the worse view has the first picture
+  CHECK(shows(l, 1) && l.list()[0].snr_db == 30);
+  const uint64_t first = l.list()[0].still_id;
+  l.add({seen(5769, 32)}, 0);  // the better one has none
+  CHECK(shows(l, 1) && l.list()[0].still_id == first && l.list()[0].snr_db == 32);
+  l.next_pass();
+  l.add({with(seen(5769, 31), 2)}, 0);
+  CHECK(shows(l, 2) && l.list()[0].still_id != first && !l.still(first));
+  const uint64_t last = l.list()[0].still_id;
+  l.begin_scan();
+  l.add({with(seen(5769, 31), 3)}, 0);
+  CHECK(shows(l, 3) && l.list()[0].still_id != last && !l.still(last));
 }
 
 // FPVDesktopWiFiReceiver's measurement (README): R3 at 5731.4 MHz, 35 dB, its copy at 5743.4 MHz, 32 dB. One pilot is
@@ -349,28 +387,6 @@ static CutSignal cut_part(double f0_mhz, double f1_mhz, bool cut_hi, float snr_d
   return c;
 }
 
-// Inserted validation retunes keep the original plan's progress count fixed. The counter advances only
-// when the next original plan step is resolved, not while its inserted steps are being taken.
-static void scan_progress_excludes_inserted_steps() {
-  ScanPlan p;
-  const auto original = p.start();
-  CHECK(original.size() == 30 && p.base_done() == 0);
-  // First original step asks for one extra retune after the next step resolves its cut signal.
-  CHECK(p.step(5650e6, {}, {cut_part(10, 16.5, true)}).empty());
-  CHECK(p.base_done() == 1);
-  const auto extra = p.step(5670e6, {}, {cut_part(-16.5, -8, false)});
-  CHECK(extra.size() == 1 && p.base_done() == 2);
-  // The inserted retune is the next call: it must not advance the original-plan counter.
-  CHECK(p.step(5661e6, {}, {}).empty());
-  CHECK(p.base_done() == 2);
-  // Returning to the original plan advances it once, while the denominator remains original.size().
-  CHECK(p.step(5690e6, {}, {}).empty());
-  CHECK(p.base_done() == 3 && original.size() == 30);
-  p.start();
-  CHECK(p.base_done() == 0);
-}
-
-
 // The plan: the upper bands from 5652 MHz, then the low band from 5370, kStep apart, every HDZero channel in it. A new
 // scan starts it over, with nothing of the last scan left: no step owed, none given, nothing waiting.
 static void the_plan_and_a_new_scan() {
@@ -548,8 +564,10 @@ static void candidates_of_a_scan_in_bursts() {
 
 int main() {
   pilots_seen_again();
-  pilots_keep_best_picture_and_measurement();
   pilots_a_scan_starts_empty();
+  pilots_from_pass_to_pass();
+  pilots_a_copy_shows_once();
+  pilots_stills();
   pilots_a_copy_is_not_another_pilot();
   pilots_close_together();
   pilots_a_copy_hides_nothing();
@@ -561,7 +579,6 @@ int main() {
   pilots_of_two_systems();
   after_scan_by_system();
   the_plan_and_a_new_scan();
-  scan_progress_excludes_inserted_steps();
   extra_step_centred_on_a_signal_cut_by_two();
   no_extra_step_for_a_signal_seen_whole();
   extra_step_from_the_one_end_seen();

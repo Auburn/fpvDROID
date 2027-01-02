@@ -653,8 +653,6 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     fun theCaptureButtonSaysSavedForAMoment() {
         withDevOptions()
         tapOn(info.capture)
-        // Preparing the capture file is asynchronous; wait until DevTools has actually asked the radio to record.
-        waitUntil("the radio was asked for the IQ capture") { advance(10); fake.calls("record").any { it.args.size >= 2 && it.args[1] is String } }
         fake.recordingRuns(doneS = 5.0)
         fake.recordingEnds()
         waitUntil("the capture saved") { advance(50); captureSays == str(R.string.info_iq_saved) }
@@ -665,8 +663,6 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     fun theCaptureButtonSaysFailedForAMoment() {
         withDevOptions()
         tapOn(info.capture)
-        // Preparing the capture file is asynchronous; wait until DevTools has actually asked the radio to record.
-        waitUntil("the radio was asked for the IQ capture") { advance(10); fake.calls("record").any { it.args.size >= 2 && it.args[1] is String } }
         fake.recordingFails()
         advance(300)
         assertSaysForAMoment(R.string.info_iq_failed)

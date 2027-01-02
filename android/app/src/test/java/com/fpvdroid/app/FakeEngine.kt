@@ -5,8 +5,6 @@ import android.os.ParcelFileDescriptor
 import android.view.Surface
 import org.json.JSONArray
 import org.json.JSONObject
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -18,9 +16,9 @@ import kotlin.math.abs
  *
  * Mimics the real radio where the app depends on it: [watch] and [scan] take effect at once (the JNI calls set the
  * mode under the lock before returning) and only while open; [open] resets the bank counter and the dead flag and
- * leaves the mode idle; [close] marks it closed and idle; a scan ends (when the test says [finishScan]) on the
- * preferred channel if it was found, else on the strongest found, else on the preferred one, else idle. A [sweep]
- * goes on until the next mode call; [spectrum] draws [carriers] and lists [wifi].
+ * leaves the mode idle; [close] marks it closed and idle. A [scan] goes on until the next mode call, and lists what the
+ * test says it finds ([scanFinds]), with the pictures in [stills]. So does a [sweep]; [spectrum] draws [carriers] and
+ * lists [wifi].
  *
  * Called from the main thread (status, settings, tuning) and from UsbLink's worker (usb3Switch, open, close): every
  * method is synchronized, except that a held [open] waits outside the lock.
@@ -72,7 +70,8 @@ class FakeEngine : Engine, Recorder {
         override fun toString() = "$name(${args.joinToString()})"
     }
 
-    data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false, val picId: Long = 0L)
+    /** [still]: the number of its picture (0: none yet). */
+    data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false, val still: Long = 0)
 
     /** A picture's standard as the status says it: its name ("std") and its fields or frames a second ("rate"). */
     data class Std(val name: String, val rate: Double)
@@ -162,16 +161,10 @@ class FakeEngine : Engine, Recorder {
     var diversity = "off"
     var activeAntenna = 0
     val pilots = ArrayList<Pilot>()
-    @Volatile var snapshotBytes: ByteArray? = null
-    @Volatile private var snapshotGate: CountDownLatch? = null
-    @Volatile var snapshotsReturned = 0
-        private set
-    fun holdSnapshot() { snapshotGate = CountDownLatch(1) }
-    fun releaseSnapshot() { snapshotGate?.countDown(); snapshotGate = null }
     /**
      * When each pilot (by frequency) was last seen, on the fake clock, for "age_s": the whole seconds since the radio
-     * last saw each. The fake keeps every pilot it has ever seen, where the real radio lists only its last scan's (from
-     * when its thread takes a scan up): the harder case for the app, which leaves older ones out by their age itself.
+     * last saw each. The fake keeps its pilots until the next [scanFinds], where the real radio lists only its last scan's
+     * from when its thread takes a scan up: the harder case for the app, which leaves older ones out by their age itself.
      * A pilot added to [pilots] by hand has age 0 (always fresh). [agePilots] makes them all older at once.
      */
     val seenAt = HashMap<Double, Long>()
@@ -183,8 +176,6 @@ class FakeEngine : Engine, Recorder {
     }
     /** The stream test's result object ("test" in the status), null until a test has run. */
     var testResult: JSONObject? = null
-    private var resumeHz = 0.0
-    private var resumeHdz = false
     var statusCalls = 0
         private set
 
@@ -199,31 +190,18 @@ class FakeEngine : Engine, Recorder {
     fun radioCalls(): List<Call> = calls.filter { it.name !in setOf("status", "log", "spectrum") }
     fun clearCalls() = synchronized(this) { log.clear() }
 
-    /** The scan in progress ends: the radio watches what the real one would choose, or goes idle. */
+    /** What the scan under way lists from now on, just seen: these and no others. */
     @Synchronized
-    fun finishScan(found: List<Pilot>) {
-        check(mode == "scan") { "finishScan: the fake is not scanning (mode $mode)" }
-        for (f in found) {
-            pilots.removeAll { abs(it.mhz - f.mhz) < 4 }
-            pilots += f
-            seenAt[f.mhz] = SystemClock.elapsedRealtime()
-        }
-        pilots.sortByDescending { it.snr }
-        var next = 0.0
-        var hdz = resumeHdz
-        // as the real one (Pilots::watch_after_scan): the channel asked for, of its system first; else the strongest
-        if (resumeHz > 0) (found.firstOrNull { it.hdz == resumeHdz && abs(it.mhz * 1e6 - resumeHz) < 4e6 }
-            ?: found.firstOrNull { abs(it.mhz * 1e6 - resumeHz) < 4e6 })?.let { next = it.mhz * 1e6; hdz = it.hdz }
-        if (next == 0.0) found.maxByOrNull { it.snr }?.let { next = it.mhz * 1e6; hdz = it.hdz }
-        if (next == 0.0 && resumeHz > 0) next = resumeHz
-        if (next > 0) {
-            watchHz = next
-            watchHdz = hdz
-            mode = if (hdz && !superspeed) "idle" else "watch"
-        } else {
-            mode = "idle"
-        }
+    fun scanFinds(vararg found: Pilot) {
+        check(mode == "scan") { "scanFinds: the fake is not scanning (mode $mode)" }
+        pilots.clear()
+        pilots += found.sortedByDescending { it.snr }
+        for (f in found) seenAt[f.mhz] = SystemClock.elapsedRealtime()
     }
+
+    /** The pictures of what a scan found, by their numbers: [Pilot.still]. */
+    val stills = HashMap<Long, ByteArray>()
+    @Synchronized override fun still(id: Long): ByteArray? { rec("still", id); return stills[id] }
 
     /** The stream test in progress has run its time: the radio goes idle and says so in "test", as the real one does. */
     @Synchronized
@@ -289,11 +267,6 @@ class FakeEngine : Engine, Recorder {
         if (hdzero) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
         endClip()
         if (!isOpen) return
-        // Radio::begin_scan clears its previous pass; the activity, not the fake radio, retains session candidates.
-        pilots.clear()
-        seenAt.clear()
-        resumeHz = if (preferHz > 0) preferHz else if (mode == "watch") watchHz else 0.0
-        resumeHdz = if (preferHz > 0) hdzero else watchHdz
         mode = "scan"
     }
 
@@ -505,18 +478,6 @@ class FakeEngine : Engine, Recorder {
     /** What [latency] says: the screen's picture-delay JSON (native/render/latency.cpp). */
     @Volatile var latencyJson = "{}"
     override fun latency(): String = latencyJson
-    override fun snapshot(id: Long): ByteArray? {
-        // Capture the gate before recording the call, so a test observing that call knows the worker is held.
-        val gate = snapshotGate
-        val pixels = synchronized(this) {
-            rec("snapshot", id)
-            snapshotBytes
-        } ?: return null
-        gate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.snapshot was held and never released" } }
-        snapshotsReturned++
-        return ByteBuffer.allocate(8 + pixels.size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(240).putInt(180).put(pixels).array()
-    }
     @Synchronized override fun testCard(on: Boolean) = rec("testCard", on)
     @Synchronized override fun log(msg: String) = rec("log", msg)
     @Synchronized override fun holdPicture(ms: Int) = rec("holdPicture", ms)
@@ -587,7 +548,7 @@ class FakeEngine : Engine, Recorder {
             for (p in pilots) put(JSONObject().apply {
                 put("mhz", p.mhz); put("name", p.name); put("std", p.std); put("snr", p.snr); put("age_s", seenAt[p.mhz]?.let { (SystemClock.elapsedRealtime() - it) / 1000 } ?: 0L)
                 put("kind", if (p.hdz) "hdzero" else "analog")
-                put("pic", p.picId)
+                put("still", p.still)
             })
         })
         return o.toString()

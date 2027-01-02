@@ -74,6 +74,9 @@ std::string words_of(const InTheWay &w, const std::string &channel, bool hdzero)
   return tr(hdzero ? Txt::channel_blind_spot_hdzero : Txt::channel_blind_spot, {channel});
 }
 
+// The words under the marks have room for two lines (dp), whatever is said
+float says_high() { return std::ceil(2 * line_height(kDetail) / dp_exact(1)) + 2; }
+
 // What the marks on the tiles say (`taken`: there is a dot among them), and under it `says`. Always as high, whatever is
 // said: Scan is under it, and must not move from under the pointer.
 void marks_row(Page &p, bool swept, bool taken, const std::string &says) {
@@ -88,9 +91,11 @@ void marks_row(Page &p, bool swept, bool taken, const std::string &says) {
   one(Mark::Star, tr(swept ? Txt::channel_best : Txt::channel_best_adapter));
   if (taken) one(Mark::Dot, tr(Txt::channel_taken));
   p.gap(4);
-  const Box under = p.take(std::ceil(2 * line_height(kDetail) / dp_exact(1)) + 2);
+  const Box under = p.take(says_high());
   wrapped(under.x, under.y, under.w, says, kDetail, skin::kText3);
 }
+
+float marks_high() { return dp(10) + dp(18) + dp(4) + dp(says_high()); }  // (px)
 
 // The way back from the set-up of the adapter, with one plugged in or without: whoever wants their Wi-Fi back may have
 // put it away. A Mac needs no set-up.
@@ -118,6 +123,7 @@ void ChannelPage::hear(const AppState &state) {
 
 void ChannelPage::draw(Context &c, const Box &at, float high) {
   Page p("channel", at, page_pad(at));
+  const float top = p.y();
   // Nothing to tune otherwise. The strongest first.
   std::vector<Found> found;
   for (const Found &f : c.state.found)
@@ -135,32 +141,43 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
     if (c.s.channel_mhz > 0) c.on.tune();
   }
 
-  // four to a row: an analog band's 8 channels take two rows, HDZero's Raceband's 12 three
+  // Two to a row, for the pictures a scan puts on them: each as high as shows the whole of one, or as leaves Scan and a line
+  // of what it found in view (analog is 4:3; HDZero's 12 channels take six rows)
   p.gap(12);
-  constexpr int kPerRow = 4;
+  constexpr int kPerRow = 2;
+  constexpr float kApart = 8, kLeastTile = 56;  // dp
   const std::vector<Channel> list = c.s.hdzero ? channels(hdz_band_of(c.s.band)) : channels(c.s.band);
+  const float rows = std::ceil(static_cast<float>(list.size()) / kPerRow);
+  const float whole = (p.width() - dp(kApart)) / kPerRow * (c.s.hdzero ? 9 / 16.f : 3 / 4.f);
+  const float others =
+      p.y() - top + marks_high() + dp(16) + dp(kPillHeight) + dp(12) + dp(kChipHeight) + 2 * dp(skin::kPagePadY);
+  const float room = (high - others + dp(kApart)) / rows - dp(kApart);
+  const float tile = std::max(std::floor(std::min(whole, room)), dp(kLeastTile)) / dp_exact(1);
   static const std::vector<AirSignal> kNothing;
   const std::vector<AirSignal> *heard = _swept.over(list, now());
   bool taken = false;  // there is a dot among them
   std::string way_says = heard ? "" : tr(Txt::channel_sweep_hint);  // ... or what is in the way on the channel picked
-  const float across = p.width() / dp_exact(1) / kPerRow;
-  const float tile = std::clamp(std::round(across * 0.62f), 56.f, 76.f);
   for (size_t from = 0; from < list.size(); from += kPerRow) {
-    if (from) p.gap(8);
+    if (from) p.gap(kApart);
     const Box line = p.take(tile);
     for (size_t i = from; i < std::min(from + kPerRow, list.size()); i++) {
       const Channel &ch = list[i];
+      // bars on every channel that is in use, by either system; a picture where the tile would tune to what sends it
       const Found *seen = nullptr;
-      for (const Found &f : found)
-        if (!seen && std::fabs(f.mhz - ch.mhz) < kSameChannelMhz) seen = &f;
+      std::shared_ptr<const Still> still;
+      for (const Found &f : found) {
+        if (std::fabs(f.mhz - ch.mhz) >= kSameChannelMhz) continue;
+        if (!seen) seen = &f;
+        if (!still && f.hdz == c.s.hdzero) still = f.still;
+      }
       const auto way = in_the_way(ch.mhz, c.s.hdzero, c.state.tuned_beside(ch.mhz), heard ? *heard : kNothing);
       const std::string in_its_way = way ? words_of(*way, ch.name(), c.s.hdzero) : "";
       const Rating good = rating(way);
       const bool chosen = ch.mhz == c.s.channel_mhz;
       taken = taken || good == Rating::Taken;
       if (chosen && way) way_says = in_its_way;
-      if (channel_tile(ch.name(), line.column(kPerRow, static_cast<int>(i - from), dp(8)), ch.name(),
-                       std::to_string(ch.mhz), seen ? bars_of(*seen) : 0, chosen, mark_of(good))) {
+      if (channel_tile(ch.name(), line.column(kPerRow, static_cast<int>(i - from), dp(kApart)), ch.name(),
+                       std::to_string(ch.mhz), seen ? bars_of(*seen) : 0, chosen, mark_of(good), still)) {
         c.set([&](Settings &s) {
           s.channel_mhz = ch.mhz;
           s.band = ch.band;

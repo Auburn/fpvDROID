@@ -38,13 +38,11 @@ An adapter's USB ID goes into these lists, which tests hold against each other:
 
 What people read is changed by hand: the README, and in `web/site/index.html` the start card and the Zadig and udev steps.
 
-CI (`.github/workflows/android.yml`) publishes a rolling **main** pre-release (tag `main-latest`) on every
-push to `main`, containing that commit's Debug APK. It is built with the hosted runner's default Android debug key,
-not the project's release key; that key is not persistent between hosted runs, so uninstall an existing app before
-installing a new main build (`adb uninstall com.fpvdroid.app`). When the release-key secrets are configured, CI
-also builds a release-signed APK and opens a draft for a new version; without them, it skips the versioned draft
-instead of failing the main Debug build. Builds from before the rename are `com.kepyur.app`, a separate app that
-stays installed beside it until uninstalled.
+CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
+the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
+`main-latest`), rebuilt on every push to `main`. A locally built fpvDROID is signed with your own debug key: to
+put one of those over it, or it over one of those, uninstall first (`adb uninstall com.fpvdroid.app`). Builds
+from before the rename are `com.kepyur.app`, a separate app that stays installed beside it until uninstalled.
 
 ## The app
 
@@ -56,17 +54,18 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 **NO SIGNAL** before one has been chosen.
 
 - **Channel** — the band (Raceband, Fatshark, Boscam A / B / E, Lowband) and its eight channels. **Scan** is
-  optional: it sweeps every band, marks the channels with video on them and tunes the strongest it found (or the
-  one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder shows it, by
-  the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
+  optional: it goes over every band and marks the channels with video on them, with a small picture of it. The phone's goes
+  round again until a channel is picked, or Stop brings back the one before; the desktop's ends on the strongest it found
+  (or the one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder
+  shows it, by the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
   close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes. Such a
   transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan, each one more in
   the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
-  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
-  (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
-  ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
-  of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
-  of tiles, lower on a short screen), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
+  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder: listed
+  (an "HDZ" chip) if it locks, after 120 ms more where that held no whole picture. **System** (Analog or HDZero) says what the
+  chosen channel is watched as; an HDZ chip switches it, as does a scan that ends on an HDZero VTX. With HDZero the band
+  picker offers HDZero's two bands in place of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
+  of tiles, lower on a short screen; on the desktop two tiles to a row, for larger pictures), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
   Raceband on any other), and back on Analog the tab shows the analog band of the channel picked. A channel off
   HDZero's (A1, say) stays watched as HDZero when System switches, with no tile lit. The channel is remembered for
   the next start.
@@ -381,6 +380,12 @@ within 15 MHz of one at least 2 dB stronger is taken for that one's copy: it is 
 it. Two real transmitters that close would spoil each other's picture anyway. The chosen channel is the exception:
 whether a signal there is a copy cannot be told for sure, so it stays marked beside the stronger one, and the scan
 does not move you from it to another transmitter.
+
+The scan that repeats is the radio's (`Radio::scan`'s `repeat`), and so is its list: `Pilots` keeps it from pass to pass, each
+pilot with its last still (`dsp/still.h`), until three passes in a row have missed it. The app draws the list as it is at each
+status and adds nothing of its own: a copy that the scan comes to before its transmitter is listed for that moment, and an app
+that held on to what it had seen showed one transmitter's picture on two channels for good. A still is read once, by its number
+in the status (`ScanStills.kt`); the desktop has it with the status itself.
 
 The status at the top left says what the adapter is doing. Nothing there needs attention unless it says so:
 a radio that does not start, or stops delivering samples, is closed and started again by itself, on the
@@ -2044,9 +2049,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, on two combined antennas' sum or
   each one's samples, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
-  plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
-  less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
-  capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
+  plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found, with a still of
+  each, less a strong transmitter's copy, from pass to pass, and what it watches after (`pilots.cpp`); the sweep's passes,
+  what each step's capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
   has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`) and its gain (`hdz_gain.h`); the scan's
   HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
   drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of
@@ -2156,22 +2161,21 @@ changes from one release to the next, so pin a release's tag. It is GPL-2.0, as 
 ## Releases
 
 The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` follows from it: 1.2.3 is 10203).
-To release a version, raise `versionName`, say from 0.1.0 to 0.2.0, and merge that into `main`. When the
-release-key secrets are configured, CI opens a draft release, `v0.2.0` at that commit, with the release-signed
-`fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and publish it: GitHub makes
-the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`) gives the new APK. The
-desktop app's packages come into the draft some minutes after the APK ([desktop.md](desktop.md#packages-and-releases)):
-publish it once they are there. Installed apps with a lower version tell of it at their next start (`UpdatePopup`),
-once it is published as the latest release. Without release-key secrets, CI still publishes the rolling Debug build
-but skips creating a versioned release draft.
+To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
+that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
+publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
+gives the new APK. The desktop app's packages come into the draft some minutes after the APK
+([desktop.md](desktop.md#packages-and-releases)): publish it once they are there. Installed apps with a lower version
+tell of it at their next start (`UpdatePopup`), once it is published as the latest release. Only builds signed with the
+release key ask: it could not install over any other.
 
-Versioned release APKs are signed with the one project release key, so they install over the previous version and
-keep the app's settings. The key lives in two repository secrets, `FPVDROID_KEYSTORE` (the PKCS12 keystore in base64)
-and `FPVDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore and its password somewhere safe (a password manager):
-with a new key, every phone has to uninstall the app, and lose its settings, before the next APK installs. Its
-certificate (`CN=fpvDROID`) has the SHA-256
-`0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no versioned APK signed
-with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
+Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
+installs over the one before and the app keeps its settings. The key lives in two repository secrets,
+`FPVDROID_KEYSTORE` (the PKCS12 keystore in base64) and `FPVDROID_KEYSTORE_PASSWORD`; the build fails without
+them. Keep a copy of the keystore and its password somewhere safe (a password manager): with a new key, every
+phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID`)
+has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no APK
+signed with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
 
 ```sh
 keytool -genkeypair -keystore fpvdroid-release.p12 -storetype PKCS12 -alias fpvdroid \

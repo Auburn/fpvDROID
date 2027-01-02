@@ -1,9 +1,9 @@
 package com.fpvdroid.app
 
 import android.animation.ValueAnimator
-import android.graphics.Bitmap
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -31,12 +31,8 @@ enum class Tab(val title: Int) {
     PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), DVR(R.string.tab_dvr)
 }
 
-/** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
-data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String, val hdz: Boolean = false,
-                 val picId: Long = 0L) {
-    /** The decoded scan image is mutable UI state, deliberately excluded from data-class equality. */
-    var snapshot: Bitmap? = null
-}
+/** A signal a scan found: analog, or HDZero ([hdz], on its channel). [still]: a picture of what it sends; null: none yet. */
+data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String, val hdz: Boolean = false, val still: Bitmap? = null)
 
 /** What the menu shows about the adapter and the radio; everything else on it is a [Settings] value. */
 data class MenuState(
@@ -52,16 +48,10 @@ data class MenuState(
     /** The radio is up: picking a channel and scanning do something now. */
     val radioReady: Boolean = false,
     val scanning: Boolean = false,
-    /** A manual discovery scan can be stopped without selecting a channel. */
-    val scanCanStop: Boolean = false,
     val scanStep: Int = 0,
     val scanSteps: Int = 0,
-    /** The last tuned channel, retained as visual context while manual discovery clears the saved selection. */
-    val scanAnchorMhz: Int = 0,
     val found: List<Found> = emptyList(),
-    /** Last successfully decoded scan image for each (HDZero, nominal channel MHz), retained across scan passes. */
-    val scanSnapshots: Map<Pair<Boolean, Double>, Bitmap> = emptyMap(),
-    /** The last scan has ended and saw nothing. */
+    /** The last scan was stopped with nothing seen. */
     val scanFoundNothing: Boolean = false,
     /** A line of numbers for the Signal tab (USB speed, sample rate, CPU, drops). */
     val stats: String = "",
@@ -109,11 +99,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     interface Listener {
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
+        /** Look for video on every channel, over and over: until a channel is picked, or [onStopScan]. */
         fun onScan()
-        /** Stop an explicitly requested scan, retaining its discoveries. */
+        /** Back to the channel chosen before the scan, if there is one. What was found stays listed. */
         fun onStopScan() {}
-        /** The automatic channel-discovery preview was turned on or off. */
-        fun onVideoPreviewChanged() {}
         fun onRecord()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
@@ -172,8 +161,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         private set
     /** The Spectrum tab is on screen: only then is the spectrum worth reading for it. */
     val showsSpectrum get() = isOpen && tab == Tab.SPECTRUM
-    /** The Channel page is on screen and may lazily request scan snapshots. */
-    val showsChannel get() = isOpen && tab == Tab.CHANNEL
     /** The picture fills the screen: the menu is closed, or has stepped aside for a view slider being dragged. */
     val pictureFull get() = !isOpen || peeking != null
     private val group = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }   // status line, rail + card
@@ -743,12 +730,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }.apply { spoken = { str(R.string.db, it.roundToInt()) } }.sized(dpi(216f)))
         p.addView(gainRow)
         showGainRow()
-        p.addView(divider(context))
-        p.addView(SettingRow(context, str(R.string.video_preview), str(R.string.video_preview_detail),
-            Toggle(context, s.videoPreview == VideoPreview.ON) { enabled ->
-                s.videoPreview = if (enabled) VideoPreview.ON else VideoPreview.OFF
-                on.onVideoPreviewChanged()
-            }))
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })

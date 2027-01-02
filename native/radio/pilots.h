@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "band.h"
+#include "still.h"
 
 namespace kp {
 
@@ -23,8 +24,9 @@ struct Pilot {
   float evm_db = 0;      // HDZero: the decoder's constellation error at the scan's lock test (more negative: cleaner)
   hdz::Band band = hdz::Band::Wide;  // HDZero: its band (the narrow is 540p60's: dsp/hdz/band.h)
   int64_t seen_ms = 0;   // steady-clock ms of its last sighting (the status's age_s)
-  uint64_t pic_id = 0;    // the scan snapshot's ID (0: no frame)
-  std::shared_ptr<const std::vector<uint8_t>> pic;  // 240 x 180 RGBA, held while this pilot is listed
+  std::shared_ptr<const Still> still;  // what it sends (null: no picture of it was whole yet) ...
+  uint64_t still_id = 0;  // ... and that still's number, once listed (Pilots::still; 0: none)
+  int unseen = 0;         // the passes begun since its last sighting, in a scan that repeats (0: seen in this one)
 };
 
 // A pilot to watch: where, and as what.
@@ -45,10 +47,15 @@ struct PilotCopy {
 // it takes the listed one's place unless it is more than kWeakerDb weaker. Then a pilot within kCopyMhz of one at least
 // kCopyDb stronger is taken as that one's copy (a strong analog VTX shows one beside itself: README) and leaves the
 // list. They are weighed strongest first, each against the pilots kept before it that are not copies, so a copy hides
-// nothing, and one seen before its VTX is listed until the VTX is seen. The pilot within kSameMhz of keep_mhz (the
+// nothing, and one seen before its VTX is listed until the VTX is seen: whoever shows the list must take it as it is
+// each time, and not add up what it has held. The pilot within kSameMhz of keep_mhz (the
 // channel the user is on, or chose; 0: none) is never taken as a copy: whether it is one cannot be told for sure, and
 // a scan does not move the user to another VTX. Kept so beside its VTX, it hides nothing either. Copies are an analog
 // VTX's: an HDZero pilot is never taken as one, nor makes one of an analog pilot beside it.
+//
+// A scan that repeats keeps its list from pass to pass (next_pass): a pilot's first sighting in a pass takes its place
+// however weak (the VTX has moved), and one that kMissedPasses have gone by without leaves the list. Its still is the
+// last sighting's that had one.
 //
 // Not thread-safe: the Radio keeps it under its lock.
 class Pilots {
@@ -61,9 +68,13 @@ public:
   static constexpr double kCopyMhz = 15;
   // FPVDesktopWiFiReceiver's, a dB under its copy's 3: a hump's peak moves by about half a dB from scan to scan.
   static constexpr float kCopyDb = 2;
+  // A VTX may be missed by a pass (it faded, or the stream lost blocks just there) without being gone.
+  static constexpr int kMissedPasses = 3;
 
   // A scan starts: what the last one found goes.
   void begin_scan() { _list.clear(); }
+  // The scan goes round again.
+  void next_pass();
   // A step's pilots into the list (merge), then the copies out of it (drop_copies). Returns those copies.
   std::vector<PilotCopy> add(const std::vector<Pilot> &found, double keep_mhz);
   // What to watch once the scan has ended: the listed pilot of resume_kind within kSameMhz of resume_mhz (the channel
@@ -72,12 +83,15 @@ public:
   // mhz 0: nothing to watch.
   WatchPick watch_after_scan(double resume_mhz, Kind resume_kind = Kind::Analog) const;
   const std::vector<Pilot> &list() const { return _list; }
+  // The listed still of that number (no two ever have the same). Null: not listed any more.
+  std::shared_ptr<const Still> still(uint64_t id) const;
 
 private:
   void merge(const std::vector<Pilot> &found);
   std::vector<PilotCopy> drop_copies(double keep_mhz);
 
   std::vector<Pilot> _list;
+  uint64_t _stills = 0;  // the last still's number
 };
 
 }  // namespace kp

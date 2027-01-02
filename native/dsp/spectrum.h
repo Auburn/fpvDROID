@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "fourier.h"
+#include "still.h"
 #include "video.h"
 
 namespace kp {
@@ -179,9 +180,9 @@ struct VideoCheck {
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
   float depth_mhz = 0;  // the sync depth
+  Still still;  // the last whole picture the samples held (empty: none), which is no part of the check
 };
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o = {},
-                       std::vector<uint8_t> *snapshot = nullptr);
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o = {});
 
 // Standard analog 5.8 GHz FPV channel names.
 struct FpvChannel {

@@ -109,21 +109,23 @@ class SpectrumScenariosTest : AppHarness() {
     }
 
     @Test
-    fun aScanUnderWayFinishesBeforeTheSweepStarts() {
+    fun aScanUnderWayGivesWayToTheSweepAndGoesOnAfterIt() {
         plug(adapter(), broadcast = false)
         launch()   // first run: no channel yet, so it scans
         assertEquals("scan", fake.mode)
         showTab(R.string.tab_spectrum)
-        advance(1000)
-        assertEquals(0, fake.count("sweep"))
-        assertEquals("scan", fake.mode)
-        assertFalse(pill(R.string.sweep).isEnabled)
-
-        fake.finishScan(listOf(FakeEngine.Pilot(5769.2, "R4", 31.0)))
-        advance(600)
         assertEquals(sweep(main), fake.last("sweep"))
+        advance(600)
         assertEquals("sweep", fake.mode)
-        assertEquals("discovery does not choose a channel", 0, savedSettings().channelMhz)
+        showTab(R.string.tab_channel)
+        assertEquals("scan", fake.mode)
+        // a channel picked meanwhile ends both
+        showTab(R.string.tab_spectrum)
+        showTab(R.string.tab_channel)
+        click(tile("R4"))
+        showTab(R.string.tab_spectrum)
+        showTab(R.string.tab_channel)
+        assertEquals("watch", fake.mode)
     }
 
     @Test
@@ -445,7 +447,7 @@ class SpectrumScenariosTest : AppHarness() {
         click(pill(R.string.scan))
         assertEquals("scan", fake.mode)
         holds("R1 R3")
-        fake.finishScan(emptyList())
+        click(pill(R.string.scan_stop))
         holds("R1 R3")
         // the adapter out, there is only the settings to go by; in again, on USB 3
         unplug(usb.deviceList.values.single())
@@ -456,7 +458,7 @@ class SpectrumScenariosTest : AppHarness() {
         holds("R1 R2 R3 R4 R5")
         fake.fallback = true
         holds("R1 R3")
-        assertEquals("manual discovery remains active until a channel is selected", "scan", fake.mode)
+        click(pill(R.string.scan))
         holds("R1 R3")
     }
 

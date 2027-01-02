@@ -122,8 +122,9 @@ RadioStatus status_of(const Radio::Status &s) {
 
   r.scan_step = static_cast<int>(s.scan_step), r.scan_steps = static_cast<int>(s.scan_steps);
   for (const Pilot &p : s.pilots)
-    r.pilots.push_back({{number(p.mhz), p.name, static_cast<float>(number(p.snr_db)), p.std_name, p.kind == Kind::Hdz},
-                        (s.at_ms - p.seen_ms) / 1000});
+    r.pilots.push_back(
+        {{number(p.mhz), p.name, static_cast<float>(number(p.snr_db)), p.std_name, p.kind == Kind::Hdz, p.still},
+         (s.at_ms - p.seen_ms) / 1000});
   if (s.test) r.test = test_of(*s.test);
   return r;
 }

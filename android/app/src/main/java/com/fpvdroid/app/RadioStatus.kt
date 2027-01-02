@@ -121,8 +121,8 @@ class RadioStatus private constructor(s: JSONObject) {
         val snrDb = o.num("snr").toFloat()
         val std: String = o.optString("std")
         val ageS = o.optLong("age_s")
-        /** Native snapshot-cache ID (0: this detection has no decoded frame). */
-        val picId = o.optLong("pic")
+        /** Its picture's number, for [Engine.still] (0: none yet). */
+        val still = o.optLong("still")
     }
 
     /** null: the status does not say (a status cut down to a few keys). */
